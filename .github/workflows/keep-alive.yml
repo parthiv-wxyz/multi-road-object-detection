@@ -1,0 +1,68 @@
+name: Render Backend Keep-Alive
+
+on:
+  schedule:
+    # Best-effort ping every 10 minutes to reduce cold starts on Render Free Tier
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: keep-alive-ping
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    name: Ping Render Backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      BACKEND_URL: ${{ vars.BACKEND_URL || secrets.BACKEND_URL || 'https://multi-road-object-detection.onrender.com' }}
+
+    steps:
+      - name: Send HTTP GET keep-alive ping
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          TARGET_URL="${BACKEND_URL//[[:space:]]/}"
+
+          if [[ ! "$TARGET_URL" =~ ^https?:// ]]; then
+            echo "::error::Invalid BACKEND_URL scheme. Expected http:// or https://."
+            exit 1
+          fi
+
+          set +e
+          METRICS=$(curl \
+            --silent \
+            --show-error \
+            --location \
+            --connect-timeout 15 \
+            --max-time 60 \
+            --retry 2 \
+            --retry-delay 5 \
+            --retry-connrefused \
+            --output /dev/null \
+            --write-out "%{http_code} %{time_total}" \
+            "$TARGET_URL")
+          CURL_EXIT=$?
+          set -e
+
+          HTTP_CODE=$(awk '{print $1}' <<< "${METRICS:-000 0}")
+          RESPONSE_TIME=$(awk '{print $2}' <<< "${METRICS:-000 0}")
+
+          echo "HTTP status: ${HTTP_CODE:-000}"
+          echo "Response time: ${RESPONSE_TIME:-N/A}s"
+
+          if [ "$CURL_EXIT" -ne 0 ]; then
+            echo "::error::Keep-alive request failed with curl exit code ${CURL_EXIT}."
+            exit "$CURL_EXIT"
+          fi
+
+          if ! [[ "$HTTP_CODE" =~ ^[0-9]{3}$ ]] || [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 400 ]; then
+            echo "::error::Keep-alive request returned unexpected HTTP status ${HTTP_CODE}."
+            exit 1
+          fi
+
+          echo "Keep-alive ping succeeded (HTTP ${HTTP_CODE} in ${RESPONSE_TIME}s)."

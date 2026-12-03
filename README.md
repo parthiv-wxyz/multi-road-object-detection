@@ -810,6 +810,37 @@ docker run -p 8000:8000 \
 
 See [DEPLOYMENT.md](DEPLOYMENT.md) and [render.yaml](render.yaml) for one-click Render deployment.
 
+#### Render Keep-Alive Workflow (GitHub Actions)
+
+A lightweight GitHub Actions workflow is configured in [`.github/workflows/keep-alive.yml`](.github/workflows/keep-alive.yml) to periodically ping the Render-hosted backend.
+
+- **Purpose:** Helps keep the Render backend responsive and reduces cold-start delays before demos or testing without running an external monitoring server or modifying backend application code.
+- **How the Scheduled Ping Works:**
+  - Runs on `ubuntu-latest` with `permissions: {}` (no repository checkout or `GITHUB_TOKEN` scopes required).
+  - Triggered every 10 minutes via `schedule` (`cron: "*/10 * * * *"`) and on demand via `workflow_dispatch`.
+  - Uses `curl` to send an HTTP `GET` request (following redirects with `--location`), enforces a 15s connection timeout and 60s max request timeout, retries transient failures up to 2 times (`--retry 2 --retry-delay 5 --retry-connrefused`), and logs the HTTP status code and response time without printing environment secrets.
+  - Fails the job if `curl` returns an error or the HTTP status code is outside `200–399`.
+- **Configuring the Backend URL:**
+  - By default, the workflow pings `https://multi-road-object-detection.onrender.com`.
+  - To override the URL without editing the workflow file, set a GitHub Actions repository **variable** (recommended for public URLs) or **secret** named `BACKEND_URL` under **Settings → Secrets and variables → Actions** (for example, `https://multi-road-object-detection.onrender.com/health`).
+  - Precedence order: `vars.BACKEND_URL` → `secrets.BACKEND_URL` → default URL.
+- **Manually Triggering a Ping:**
+  1. Open the **Actions** tab in your GitHub repository.
+  2. Select **Render Backend Keep-Alive** from the workflow list.
+  3. Click **Run workflow**, choose the `main` branch, and click **Run workflow**.
+- **Inspecting Execution Logs:**
+  1. Go to the **Actions** tab and select **Render Backend Keep-Alive**.
+  2. Click any workflow run, then click the **Ping Render Backend** job and expand **Send HTTP GET keep-alive ping** to view the logged HTTP status code and response time.
+- **GitHub Actions Usage Considerations:**
+  - On **public** repositories, standard GitHub-hosted runners have unlimited free minutes.
+  - On **private** repositories, each job run bills at least 1 minute (rounded up per job). Pinging every 10 minutes generates ~4,320 runs/month (~4,320 minutes/month), which exceeds GitHub Free's 2,000 monthly private-repo minutes. Adjust the cron interval or disable the workflow when not needed if the repository is private.
+  - GitHub Actions `schedule` triggers are **best-effort**, not real-time guarantees: runs may be delayed or skipped under high platform load, and GitHub may pause scheduled workflows on public repositories after 60 days of repository inactivity.
+- **Render Free Tier Limitations:**
+  - Render Free Web Services automatically spin down after ~15 minutes without inbound HTTP traffic; waking from sleep (cold start) can take 30–60+ seconds.
+  - Render Free Web Services share a monthly free instance-hour allowance across eligible free services in your Render workspace. Continuous keep-alive pings consume those shared free hours continuously and can exhaust the workspace allowance sooner if multiple services share it.
+  - Because both GitHub Actions cron scheduling and Render Free Tier availability are best-effort, this workflow **reduces** cold starts for personal demos/testing but does **not** guarantee zero sleep or production-grade uptime.
+  - Keep-alive requests hit the web service like normal inbound HTTP traffic (triggering server request handling and logs), so targeting `/` or `/health` (lightweight 0 MB model-overhead endpoints in `backend/app_render.py`) avoids unnecessary memory or inference load.
+
 ### Hugging Face Spaces
 
 See `backend/app_hf.py` and `backend/README_HF.md`.
