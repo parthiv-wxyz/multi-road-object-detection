@@ -223,7 +223,7 @@ def image_to_base64(image: Image.Image) -> str:
     return base64.b64encode(buffer.getvalue()).decode("utf-8")
 
 
-@app.get("/")
+@app.api_route("/", methods=["GET", "HEAD"])
 def home():
     return {
         "message": "RoadSight Multi-Model API (Render 512MB RAM Optimized)",
@@ -232,7 +232,7 @@ def home():
     }
 
 
-@app.get("/health")
+@app.api_route("/health", methods=["GET", "HEAD"])
 def health():
     # Instant health check for UptimeRobot (pings every 10 mins to prevent sleep)
     return {
